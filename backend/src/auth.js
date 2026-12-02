@@ -32,10 +32,14 @@ const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role })
 export const authRouter = Router()
 authRouter.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 50 }))
 
-authRouter.post('/register', async (req, res) => {
+// Clients create their own accounts here (always role 'victim'). Team accounts are created only by an admin.
+const signupLimit = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many sign-ups from this device. Try again later.' } })
+authRouter.post('/register', signupLimit, async (req, res) => {
   const { name, email, phone, password } = req.body || {}
   if (!name || !email || !password || password.length < 8)
     return res.status(400).json({ error: 'Name, email and a password of 8+ characters are required' })
+  if (String(phone || '').replace(/\D/g, '').length < 9)
+    return res.status(400).json({ error: 'A phone number is required so responders can reach you' })
   const hash = await bcrypt.hash(password, 12)
   try {
     const { rows: [u] } = await pool.query(

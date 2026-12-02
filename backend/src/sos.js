@@ -130,14 +130,14 @@ export function sosRouter() {
     const s = await access(req, Number(req.params.id))
     if (!s) return res.status(404).json({ error: 'SOS not found' })
     const { rows } = await pool.query(
-      `SELECT p.id, p.name, p.type, p.phone, n.viewed_at, rs.action, rs.status, rs.responder_updated_at,
+      `SELECT p.id, p.name, p.type, p.phone, n.viewed_at, rs.action, rs.status, rs.responder_updated_at, rs.quote_amount, rs.eta_minutes AS quoted_eta, rs.reason,
               COALESCE(rs.responder_lat, ST_Y(p.location::geometry)) AS lat, COALESCE(rs.responder_lng, ST_X(p.location::geometry)) AS lng
        FROM sos_notifications n JOIN providers p ON p.id=n.provider_id
        LEFT JOIN sos_responses rs ON rs.sos_id=n.sos_id AND rs.provider_id=n.provider_id WHERE n.sos_id=$1`, [s.id])
     const me = { lat: Number(s.lat), lng: Number(s.lng) }
     const responders = rows.filter((x) => x.action === 'accept').map((x) => {
       const d = x.lat == null ? null : km(me, { lat: Number(x.lat), lng: Number(x.lng) })
-      return { id: x.id, name: x.name, type: x.type, phone: x.phone, status: x.status, lat: x.lat, lng: x.lng,
+      return { id: x.id, name: x.name, type: x.type, phone: x.phone, status: x.status, lat: x.lat, lng: x.lng, quote_amount: x.quote_amount, quoted_eta: x.quoted_eta, note: x.reason,
         distance_m: d == null ? null : Math.round(d * 1000), eta_minutes: d == null ? null : etaMin(d) }
     }).sort((a, b) => (a.distance_m ?? 1e9) - (b.distance_m ?? 1e9))
     const count = (f) => rows.filter(f).length
@@ -161,7 +161,7 @@ export function sosRouter() {
     const { rows } = await pool.query(
       `SELECT s.id, s.ref, s.kind, s.category, s.description, s.status, s.created_at,
               ST_Y(s.location::geometry) AS lat, ST_X(s.location::geometry) AS lng, ST_Distance(s.location, p.location) AS distance_m,
-              n.viewed_at, rs.action, rs.status AS my_status, rs.reason,
+              n.viewed_at, rs.action, rs.status AS my_status, rs.reason, rs.quote_amount, rs.eta_minutes AS quoted_eta,
               CASE WHEN rs.action='accept' THEN s.guest_phone END AS phone, CASE WHEN rs.action='accept' THEN s.guest_name END AS client_name,
               (SELECT count(*)::int FROM sos_responses x WHERE x.sos_id=s.id AND x.action='accept') AS accepted_by
        FROM sos_notifications n JOIN sos_requests s ON s.id=n.sos_id JOIN providers p ON p.id=n.provider_id
@@ -197,13 +197,19 @@ export function sosRouter() {
       if (!target || target === pid || !(await pool.query('SELECT 1 FROM providers WHERE id=$1 AND active', [target])).rowCount)
         return res.status(400).json({ error: 'Choose another active provider to refer to' })
     }
+    // Optional price (KES) and arrival time that come with an acceptance.
+    const has = (v) => v != null && v !== ''
+    const quote = action === 'accept' && has(req.body?.quote_amount) ? Math.round(Number(req.body.quote_amount)) : null
+    const etaQ = action === 'accept' && has(req.body?.eta_minutes) ? Math.round(Number(req.body.eta_minutes)) : null
+    if ((quote != null && !(quote >= 0 && quote <= 10000000)) || (etaQ != null && !(etaQ >= 1 && etaQ <= 1440)))
+      return res.status(400).json({ error: 'Enter a price from 0 to 10,000,000 and an arrival time from 1 to 1440 minutes' })
     const c = await pool.connect()
     try {
       await c.query('BEGIN')
       await c.query(
-        `INSERT INTO sos_responses (sos_id,provider_id,user_id,action,status,reason,referred_to_provider_id) VALUES ($1,$2,$3,$4,$5,$6,$7)
-         ON CONFLICT (sos_id,provider_id) DO UPDATE SET user_id=$3, action=$4, status=$5, reason=$6, referred_to_provider_id=$7, updated_at=now()`,
-        [id, pid, req.user.sub, action, action === 'accept' ? 'accepted' : action, reason ? String(reason).slice(0, 300) : null, target])
+        `INSERT INTO sos_responses (sos_id,provider_id,user_id,action,status,reason,referred_to_provider_id,quote_amount,eta_minutes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         ON CONFLICT (sos_id,provider_id) DO UPDATE SET user_id=$3, action=$4, status=$5, reason=$6, referred_to_provider_id=$7, quote_amount=$8, eta_minutes=$9, updated_at=now()`,
+        [id, pid, req.user.sub, action, action === 'accept' ? 'accepted' : action, reason ? String(reason).slice(0, 300) : null, target, quote, etaQ])
       if (target) await c.query('INSERT INTO sos_notifications (sos_id,provider_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [id, target])
       if (action === 'accept') await c.query("UPDATE sos_requests SET status='accepted' WHERE id=$1 AND status='open'", [id])
       await ev(c, id, pid, req.user.sub, action, reason || (target ? `Referred to provider ${target}` : null))
@@ -268,6 +274,13 @@ export function sosRouter() {
     await pool.query("UPDATE sos_requests SET status='closed' WHERE id=$1", [Number(req.params.id)])
     await ev(pool, Number(req.params.id), null, req.user.sub, 'closed', 'Closed by admin')
     res.json({ ok: true })
+  })
+  r.get('/admin/activity', staff, async (_req, res) => {
+    const { rows } = await pool.query(
+      `SELECT e.id, e.type, e.note, e.created_at, s.ref, p.name AS provider
+       FROM sos_events e JOIN sos_requests s ON s.id=e.sos_id LEFT JOIN providers p ON p.id=e.provider_id
+       ORDER BY e.created_at DESC LIMIT 15`)
+    res.json(rows)
   })
   r.post('/admin/sos/:id/escalate', staff, async (req, res) => {
     const id = Number(req.params.id)

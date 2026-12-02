@@ -289,11 +289,116 @@ function Login({ onDone }) {
   )
 }
 
+const COLORS = ['#3b82f6', '#22c55e', '#a855f7', '#f59e0b', '#ef4444', '#06b6d4']
+const ICONS = { created: '🚨', broadcast: '📡', accept: '✅', decline: '✖️', review: '⏳', refer: '↪️', viewed: '👁️', assigned: '📌', escalated: '⬆️', closed: '🔒', en_route: '🚗', on_scene: '📍', done: '🏁' }
+
+function Spark({ data }) {
+  const max = Math.max(1, ...data)
+  const pts = data.map((v, i) => `${(i / Math.max(1, data.length - 1)) * 100},${30 - (v / max) * 26}`).join(' ')
+  return <svg viewBox="0 0 100 32" className="spark" preserveAspectRatio="none"><polyline points={pts} fill="none" stroke="rgba(255,255,255,.9)" strokeWidth="2" vectorEffect="non-scaling-stroke" /></svg>
+}
+const Kpi = ({ icon, label, value, sub, tone, spark }) => (
+  <div className={`kpi ${tone}`}>
+    <div className="kpi-top"><span className="kpi-ic">{icon}</span><div><b>{value}</b><small>{label}</small></div></div>
+    {spark ? <Spark data={spark} /> : null}
+    <em>{sub}</em>
+  </div>
+)
+function Donut({ items }) {
+  const total = items.reduce((a, b) => a + b.value, 0), r = 40, c = 2 * Math.PI * r
+  let acc = 0
+  return (
+    <div className="donut">
+      <svg viewBox="0 0 100 100" width="150" height="150">
+        <circle cx="50" cy="50" r={r} fill="none" stroke="rgba(255,255,255,.08)" strokeWidth="14" />
+        {items.map((it) => {
+          const len = (it.value / (total || 1)) * c
+          const el = <circle key={it.label} cx="50" cy="50" r={r} fill="none" stroke={it.color} strokeWidth="14" strokeDasharray={`${len} ${c - len}`} strokeDashoffset={-acc} transform="rotate(-90 50 50)" />
+          acc += len
+          return el
+        })}
+        <text x="50" y="49" textAnchor="middle" className="d-num">{total}</text>
+        <text x="50" y="61" textAnchor="middle" className="d-lbl">Total SOS</text>
+      </svg>
+      <ul>{items.length ? items.map((it) => <li key={it.label}><i style={{ background: it.color }} />{it.label}<b>{it.value}</b></li>) : <li className="empty">No SOS yet</li>}</ul>
+    </div>
+  )
+}
+function Bars({ items }) {
+  const max = Math.max(1, ...items.map((i) => i.value))
+  return <div className="bars">{items.map((i, k) => <div key={i.label} className="bar"><span>{i.value}</span><i style={{ height: `${Math.max(4, (i.value / max) * 100)}%`, background: COLORS[k % COLORS.length] }} /><small>{i.label}</small></div>)}</div>
+}
+
+function Dashboard({ sos, provs, act, go }) {
+  const list = sos || []
+  const days = Array.from({ length: 7 }, (_, i) => { const x = new Date(); x.setDate(x.getDate() - (6 - i)); return x })
+  const perDay = days.map((x) => ({ label: x.toLocaleDateString([], { weekday: 'short' }), value: list.filter((s) => new Date(s.created_at).toDateString() === x.toDateString()).length }))
+  const answered = list.filter((s) => s.first_response_s != null)
+  const avg = answered.length ? Math.round(answered.reduce((a, s) => a + Number(s.first_response_s), 0) / answered.length) : null
+  const catMap = list.reduce((m, s) => { const k = s.category || 'Other'; m[k] = (m[k] || 0) + 1; return m }, {})
+  const cats = Object.entries(catMap).map(([label, value], i) => ({ label, value, color: COLORS[i % COLORS.length] }))
+  const active = list.filter((s) => s.status !== 'closed').length
+  const pv = provs || []
+  const hour = new Date().getHours()
+  const name = session.user?.name || 'Admin'
+  return (
+    <>
+      <section className="hero">
+        <img src="/logo-512.png" alt="" onError={(e) => { e.currentTarget.style.display = 'none' }} />
+        <div>
+          <h1>CrashAid Kenya</h1>
+          <p>Emergency Response Command Centre</p>
+          <small>One tap. Every response.</small>
+        </div>
+        <div className="hero-r">
+          <small>{new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</small>
+          <b>Good {hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, {name}</b>
+          <small>{session.user?.role}</small>
+        </div>
+      </section>
+      <div className="kpis">
+        <Kpi tone="blue" icon="🚨" label="Total SOS" value={list.length} sub={`${perDay[6].value} today`} spark={perDay.map((x) => x.value)} />
+        <Kpi tone="green" icon="📡" label="Active now" value={active} sub="open or accepted" />
+        <Kpi tone="purple" icon="⏱️" label="Avg first response" value={avg == null ? '—' : dur(avg)} sub={`${answered.length} answered`} />
+        <Kpi tone="amber" icon="🏢" label="Providers active" value={`${pv.filter((p) => p.active).length}/${pv.length}`} sub="in the broadcast network" />
+      </div>
+      <div className="grid2">
+        <section className="panel"><h3>SOS by category</h3><Donut items={cats} /></section>
+        <section className="panel"><h3>SOS in the last 7 days</h3><Bars items={perDay} /></section>
+      </div>
+      <div className="grid2">
+        <section className="panel">
+          <h3>Recent activity <button className="link" onClick={() => go('sos')}>View all</button></h3>
+          <ul className="feed">
+            {(act || []).slice(0, 8).map((e) => (
+              <li key={e.id}><span>{ICONS[e.type] || '•'}</span><div><b>{e.ref} · {String(e.type).replace('_', ' ')}</b><small>{e.provider || e.note || ''}</small></div><time>{new Date(e.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time></li>
+            ))}
+            {!(act || []).length && <li className="empty">Nothing yet. Activity appears here when an SOS is raised.</li>}
+          </ul>
+        </section>
+        <section className="panel">
+          <h3>Quick actions</h3>
+          <div className="quick">
+            <button onClick={() => go('providers')}><span>🏢</span>Add provider</button>
+            <button onClick={() => go('users')}><span>👥</span>Add team member</button>
+            <button onClick={() => go('sos')}><span>🚨</span>All SOS</button>
+            <button onClick={() => go('incidents')}><span>🕘</span>Old incidents</button>
+          </div>
+        </section>
+      </div>
+    </>
+  )
+}
+
+const NAV = [['dash', 'Dashboard', '▦'], ['sos', 'Broadcast SOS', '🚨'], ['providers', 'Providers', '🏢'], ['users', 'Team', '👥'], ['incidents', 'Old incidents', '🕘'], ['units', 'Ambulances', '🚑']]
+
 export default function App() {
   const [authed, setAuthed] = useState(!!session.token)
-  const [tab, setTab] = useState('sos')
-  const [live, setLive] = useState(true)
+  const [tab, setTab] = useState('dash')
   const [health, setHealth] = useState(null)
+  const sosL = useLoad(authed ? '/admin/sos' : null, true)
+  const provL = useLoad(authed ? '/admin/providers' : null, true)
+  const actL = useLoad(authed ? '/admin/activity' : null, true)
 
   useEffect(() => {
     const check = () => api('GET', '/health').then((d) => setHealth(d.db ? 'ok' : 'db'), () => setHealth('down'))
@@ -303,34 +408,41 @@ export default function App() {
   }, [])
 
   const signOut = async () => { try { await api('POST', '/auth/logout') } catch {} session.clear(); setAuthed(false) }
-  const label = { ok: 'API and database connected', db: 'API up, database not reachable', down: 'API not reachable' }[health] || 'checking API'
-  const tabs = { sos: 'Broadcast SOS', providers: 'Providers', users: 'Team', incidents: 'Old incidents', units: 'Ambulances' }
+  const label = { ok: 'Connected', db: 'Database not reachable', down: 'API not reachable' }[health] || 'Checking…'
+  const open = (sosL.data || []).filter((s) => s.status !== 'closed').length
+  const last = (actL.data || [])[0]
+  const user = session.user
 
+  if (!authed) return <div className="auth"><Login onDone={() => setAuthed(true)} /></div>
   return (
-    <>
-      <header>
-        <h1>CrashAid dashboard</h1>
-        <span className="health"><span className={`dot ${health || ''}`} />{label}</span>
-        <span className="grow" />
-        {authed && <><span className="health">{session.user?.name} ({session.user?.role})</span><button className="small ghost" onClick={signOut}>Sign out</button></>}
-      </header>
-      <main>
-        {!authed ? <Login onDone={() => setAuthed(true)} /> : (
-          <>
-            <nav role="tablist">
-              {Object.entries(tabs).map(([k, v]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{v}</button>)}
-              <label className="tools"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Refresh every 5 s</label>
-            </nav>
+    <div className="shell">
+      <aside className="side">
+        <div className="brand"><img src="/logo-512.png" alt="" onError={(e) => { e.currentTarget.style.display = 'none' }} /><div><b>CrashAid</b><small>Kenya</small></div></div>
+        <nav>
+          {NAV.map(([k, v, ic]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><span>{ic}</span>{v}{k === 'sos' && open > 0 ? <em>{open}</em> : null}</button>)}
+        </nav>
+        <div className="side-foot"><span className="health"><span className={`dot ${health || ''}`} />{label}</span><button className="link" onClick={signOut}>Sign out</button></div>
+      </aside>
+      <div className="mainwrap">
+        <div className="topbar">
+          <div className="ticker"><span className="tag">Live</span>{last ? `${last.ref} · ${String(last.type).replace('_', ' ')}${last.provider ? ' · ' + last.provider : ''}` : 'Waiting for the first SOS…'}</div>
+          <span className="grow" />
+          <button className="bell" onClick={() => setTab('sos')} aria-label="Open SOS">🔔{open > 0 ? <em>{open}</em> : null}</button>
+          <div className="profile"><i>{(user?.name || 'A').slice(0, 1).toUpperCase()}</i><div><b>{user?.name}</b><small>{user?.role}</small></div></div>
+        </div>
+        <main>
+          {tab === 'dash' && <Dashboard sos={sosL.data} provs={provL.data} act={actL.data} go={setTab} />}
+          {tab !== 'dash' && (
             <div className="card">
-              {tab === 'incidents' && <Incidents live={live} />}
-              {tab === 'units' && <Units live={live} />}
+              {tab === 'incidents' && <Incidents live />}
+              {tab === 'units' && <Units live />}
               {tab === 'providers' && <ProvidersAdmin />}
               {tab === 'sos' && <SosMonitor />}
               {tab === 'users' && <Users />}
             </div>
-          </>
-        )}
-      </main>
-    </>
+          )}
+        </main>
+      </div>
+    </div>
   )
 }
