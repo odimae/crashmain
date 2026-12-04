@@ -277,15 +277,33 @@ function Login({ onDone }) {
     catch (err) { setError(err.message) }
   }
   return (
-    <form className="card login" onSubmit={submit}>
-      <h2>Sign in</h2>
-      <label htmlFor="email">Email</label>
-      <input id="email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
-      <label htmlFor="pw">Password</label>
-      <PasswordField id="pw" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-      <p><button type="submit">Sign in</button></p>
-      {error && <p className="msg err">{error}</p>}
-    </form>
+    <div className="login-shell">
+      <aside className="login-hero">
+        <div className="login-rings" aria-hidden="true"><span /><span /><span /></div>
+        <div className="login-brand">
+          <img src="/logo-512.png" alt="" onError={(e) => { e.currentTarget.style.display = 'none' }} />
+          <div><b>CrashAid</b><small>Kenya</small></div>
+        </div>
+        <h1>WELCOME <em>BACK.</em></h1>
+        <p className="login-tag">Pick up where you left off and keep every emergency moving.</p>
+        <ul className="login-points">
+          <li><span className="ic">🚑</span><div><b>Respond faster</b><small>SOS alerts and crews together on one live map.</small></div></li>
+          <li><span className="ic">📍</span><div><b>Stay connected</b><small>Ambulance, police, hospital and recovery partners in one place.</small></div></li>
+          <li><span className="ic">📊</span><div><b>Keep improving</b><small>Reports and insights to see how every response went.</small></div></li>
+        </ul>
+      </aside>
+      <form className="login-form" onSubmit={submit}>
+        <h2>Welcome back to <span>CrashAid</span></h2>
+        <p className="login-sub">Sign in with your admin account.</p>
+        <label htmlFor="email">Email address</label>
+        <input id="email" type="email" placeholder="you@example.com" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <label htmlFor="pw">Password</label>
+        <PasswordField id="pw" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <button type="submit" className="login-btn">Sign in <span aria-hidden="true">→</span></button>
+        {error && <p className="msg err">{error}</p>}
+        <p className="login-foot">Admin and dispatcher accounts only.</p>
+      </form>
+    </div>
   )
 }
 
