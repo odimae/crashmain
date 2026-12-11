@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import rateLimit from 'express-rate-limit'
 import bcrypt from 'bcryptjs'
 import { pool } from './db.js'
+import { pushToProviders } from './push.js'
 import { requireAuth, verify } from './auth.js'
 
 const TYPES = ['ambulance', 'hospital', 'police', 'insurer', 'lawyer', 'mechanic', 'towing', 'fire', 'other'] // a provider's staff role = its type
@@ -69,11 +70,12 @@ export function sosRouter() {
          VALUES ($1,$2,$3,$4,$5,$6,$7,ST_MakePoint($9,$8)::geography) RETURNING id, ref`,
         [ref, user ? Number(user.sub) : null, String(name || user?.name || '').slice(0, 80) || null, phone || null, token,
          String(category || '').slice(0, 40) || null, String(description || '').slice(0, 500) || null, Number(lat), Number(lng)])
-      const { rowCount } = await c.query(
-        'INSERT INTO sos_notifications (sos_id, provider_id) SELECT $1, id FROM providers WHERE active AND verified', [s.id])
+      const { rows: sent, rowCount } = await c.query(
+        'INSERT INTO sos_notifications (sos_id, provider_id) SELECT $1, id FROM providers WHERE active AND verified RETURNING provider_id', [s.id])
       await ev(c, s.id, null, user?.sub, 'created', user ? 'Raised by a signed-in client' : 'Raised by a guest')
       await ev(c, s.id, null, null, 'broadcast', `Sent to ${rowCount} providers`)
       await c.query('COMMIT')
+      await pushToProviders(sent.map((x) => x.provider_id), s.id)
       res.status(201).json({ id: s.id, ref: s.ref, token, notified: rowCount })
     } catch (e) { await c.query('ROLLBACK'); throw e } finally { c.release() }
   })
@@ -121,8 +123,20 @@ export function sosRouter() {
       await ev(c, q.id, null, req.user.sub, 'created', `Service request for ${type}`)
       await ev(c, q.id, null, null, 'broadcast', `Sent to ${targets.length} ${type} provider(s)`)
       await c.query('COMMIT')
+      await pushToProviders(targets.map((x) => x.id), q.id)
       res.status(201).json({ id: q.id, ref: q.ref, notified: targets.length })
     } catch (e) { await c.query('ROLLBACK'); throw e } finally { c.release() }
+  })
+
+  r.post('/push/register', requireAuth(), async (req, res) => {
+    const token = String(req.body?.token || '')
+    if (!/^Expo(nent)?PushToken\[.+\]$/.test(token)) return res.status(400).json({ error: 'Invalid push token' })
+    await pool.query("INSERT INTO push_tokens (user_id, token, platform) VALUES ($1,$2,'android') ON CONFLICT (token) DO UPDATE SET user_id=$1, updated_at=now()", [req.user.sub, token])
+    res.json({ ok: true })
+  })
+  r.delete('/push/register', requireAuth(), async (req, res) => {
+    await pool.query('DELETE FROM push_tokens WHERE token=$1 AND user_id=$2', [String(req.body?.token || ''), req.user.sub])
+    res.json({ ok: true })
   })
 
   // ---- Client / guest: progress, who was notified, who accepted, with live positions
@@ -208,6 +222,7 @@ export function sosRouter() {
       if (action === 'accept') await c.query("UPDATE sos_requests SET status='accepted' WHERE id=$1 AND status='open'", [id])
       await ev(c, id, pid, req.user.sub, action, reason || (target ? `Referred to provider ${target}` : null))
       await c.query('COMMIT')
+      if (target) await pushToProviders([target], id, 'Referred to you')
       res.json({ ok: true })
     } catch (e) { await c.query('ROLLBACK'); throw e } finally { c.release() }
   })
@@ -262,6 +277,7 @@ export function sosRouter() {
        ON CONFLICT (sos_id,provider_id) DO UPDATE SET action='accept', status='accepted', reason='Assigned by admin', updated_at=now()`, [id, pid, req.user.sub])
     await pool.query("UPDATE sos_requests SET status='accepted' WHERE id=$1 AND status='open'", [id])
     await ev(pool, id, pid, req.user.sub, 'assigned', 'Assigned by admin')
+    await pushToProviders([pid], id, 'Assigned to you')
     res.json({ ok: true })
   })
   r.post('/admin/sos/:id/close', staff, async (req, res) => {
@@ -280,6 +296,8 @@ export function sosRouter() {
     const id = Number(req.params.id)
     const { rowCount } = await pool.query('INSERT INTO sos_notifications (sos_id,provider_id) SELECT $1, id FROM providers WHERE active AND verified ON CONFLICT DO NOTHING', [id])
     await ev(pool, id, null, req.user.sub, 'escalated', `Re-broadcast to all active providers: ${rowCount} newly notified`)
+    const { rows: waiting } = await pool.query('SELECT n.provider_id FROM sos_notifications n LEFT JOIN sos_responses r ON r.sos_id=n.sos_id AND r.provider_id=n.provider_id WHERE n.sos_id=$1 AND r.id IS NULL', [id])
+    await pushToProviders(waiting.map((x) => x.provider_id), id, 'Still waiting for a response')
     res.json({ ok: true, newly_notified: rowCount })
   })
 
