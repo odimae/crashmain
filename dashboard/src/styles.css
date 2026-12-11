@@ -49,7 +49,7 @@ small { color: var(--muted); } .grow { flex: 1; }
 .bell em { position: absolute; top: -6px; right: -6px; margin: 0; }
 .profile { display: flex; align-items: center; gap: 10px; } .profile i { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; background: linear-gradient(135deg, var(--gold), #d97706); color: #111; }
 .profile b { display: block; line-height: 1.1; font-size: 13.5px; }
-main { padding: 22px 24px 40px; max-width: 1300px; }
+main { padding: 22px 28px 40px; width: 100%; max-width: 1760px; margin: 0 auto; }
 
 /* dashboard home */
 .hero { display: flex; align-items: center; gap: 18px; padding: 22px 26px; border-radius: 22px; margin-bottom: 18px; border: 1px solid var(--line); background: linear-gradient(120deg, rgba(37,99,235,.55), rgba(20,184,166,.28) 55%, rgba(242,182,50,.22)); }
