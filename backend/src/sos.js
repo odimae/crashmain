@@ -244,7 +244,18 @@ export function sosRouter() {
     await pool.query(
       "UPDATE sos_responses SET responder_lat=$3, responder_lng=$4, responder_updated_at=now(), user_id=$5 WHERE sos_id=$1 AND provider_id=$2 AND action='accept' AND status IN ('accepted','en_route','on_scene')",
       [Number(req.params.id), pid, lat, lng, req.user.sub])
-    res.json({ ok: true })
+    // Arrival is automatic: within 80 m of the scene (ignored when the GPS reading is poor), the job becomes "on scene".
+    const acc = Number(req.body?.acc)
+    let status = null
+    if (!(acc > 60)) {
+      const { rows } = await pool.query(
+        `UPDATE sos_responses rs SET status='on_scene', updated_at=now() FROM sos_requests s
+         WHERE rs.sos_id=$1 AND rs.provider_id=$2 AND s.id=rs.sos_id AND rs.action='accept' AND rs.status IN ('accepted','en_route')
+           AND ST_Distance(s.location, ST_MakePoint($4,$3)::geography) <= 80 RETURNING rs.id`,
+        [Number(req.params.id), pid, lat, lng])
+      if (rows.length) { status = 'on_scene'; await ev(pool, Number(req.params.id), pid, req.user.sub, 'on_scene', 'Arrival detected automatically') }
+    }
+    res.json({ ok: true, status })
   })
 
   // ---- Admin / dispatcher: monitoring and manual control
